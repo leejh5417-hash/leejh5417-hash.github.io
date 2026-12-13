@@ -13,19 +13,32 @@
   #player{width:100%;height:100%}
   iframe{border:0;width:100%;height:100%}
   #msg{color:#ccc;font-family:-apple-system,sans-serif;padding:24px;text-align:center}
+  #rateBtn{position:absolute;right:10px;bottom:52px;z-index:10;border:0;border-radius:999px;background:rgba(0,0,0,.55);color:#fff;font-family:-apple-system,sans-serif;font-size:13px;font-weight:600;padding:6px 12px;cursor:pointer;opacity:1;transition:opacity .35s ease}
+  #rateBtn.dim{opacity:.35}
 </style>
 </head>
 <body>
 <div id="wrap">
   <div id="player"></div>
+  <button id="rateBtn" aria-label="재생 속도 전환">1.5x</button>
 </div>
 <script>
 (function(){
   var params = new URLSearchParams(location.search);
   var videoId = params.get('v') || '';
   var start = parseInt(params.get('t') || '0', 10) || 0;
-  var RATE = 1.5;
+  var rate = 1.5;
   var wrap = document.getElementById('wrap');
+  var rateBtn = document.getElementById('rateBtn');
+  var dimTimer = null;
+  function showBtn(){
+    rateBtn.classList.remove('dim');
+    if (dimTimer) { clearTimeout(dimTimer); dimTimer = null; }
+  }
+  function dimBtnSoon(){
+    if (dimTimer) clearTimeout(dimTimer);
+    dimTimer = setTimeout(function(){ rateBtn.classList.add('dim'); }, 2000);
+  }
   if (!/^[A-Za-z0-9_-]{6,}$/.test(videoId)) {
     wrap.innerHTML = '<div id="msg">영상 ID가 없어요.</div>';
     return;
@@ -48,8 +61,8 @@
   }
   function fixRate(){
     try {
-      if (player && player.getPlaybackRate && player.getPlaybackRate() !== RATE) {
-        player.setPlaybackRate(RATE);
+      if (player && player.getPlaybackRate && player.getPlaybackRate() !== rate) {
+        player.setPlaybackRate(rate);
       }
     } catch(e){}
   }
@@ -65,10 +78,11 @@
         origin: location.origin
       },
       events: {
-        onReady: function(){ fixRate(); post('ready'); },
+        onReady: function(){ fixRate(); showBtn(); post('ready'); },
         onPlaybackRateChange: function(){ fixRate(); },
         onStateChange: function(e){
-          if (e.data === YT.PlayerState.PLAYING) fixRate();
+          if (e.data === YT.PlayerState.PLAYING) { fixRate(); dimBtnSoon(); }
+          else { showBtn(); }
           post(e.data);
           if (e.data === YT.PlayerState.PLAYING) {
             if (!timer) timer = setInterval(function(){ post('playing'); }, 5000);
@@ -79,6 +93,13 @@
       }
     });
   };
+  rateBtn.addEventListener('click', function(){
+    rate = (rate === 1.5) ? 1 : 1.5;
+    rateBtn.textContent = (rate === 1.5) ? '1.5x' : '1x';
+    fixRate();
+    showBtn();
+    dimBtnSoon();
+  });
   window.addEventListener('pagehide', function(){ post('pagehide'); });
 })();
 </script>
