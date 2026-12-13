@@ -15,12 +15,15 @@
   #msg{color:#ccc;font-family:-apple-system,sans-serif;padding:24px;text-align:center}
   #rateBtn{position:absolute;right:10px;bottom:52px;z-index:10;border:0;border-radius:999px;background:rgba(0,0,0,.55);color:#fff;font-family:-apple-system,sans-serif;font-size:13px;font-weight:600;padding:6px 12px;cursor:pointer;opacity:1;transition:opacity .35s ease}
   #rateBtn.dim{opacity:.35}
+  #toast{position:absolute;left:50%;bottom:52px;transform:translateX(-50%);z-index:10;border-radius:999px;background:rgba(0,0,0,.65);color:#fff;font-family:-apple-system,sans-serif;font-size:13px;font-weight:600;padding:6px 14px;opacity:0;transition:opacity .3s ease;pointer-events:none;white-space:nowrap}
+  #toast.show{opacity:1}
 </style>
 </head>
 <body>
 <div id="wrap">
   <div id="player"></div>
   <button id="rateBtn" aria-label="재생 속도 전환">1.5x</button>
+  <div id="toast">광고 구간 건너뜀</div>
 </div>
 <script>
 (function(){
@@ -30,7 +33,9 @@
   var rate = 1.5;
   var wrap = document.getElementById('wrap');
   var rateBtn = document.getElementById('rateBtn');
-  var dimTimer = null;
+  var toast = document.getElementById('toast');
+  var dimTimer = null, toastTimer = null;
+  var segments = [];
   function showBtn(){
     rateBtn.classList.remove('dim');
     if (dimTimer) { clearTimeout(dimTimer); dimTimer = null; }
@@ -39,14 +44,32 @@
     if (dimTimer) clearTimeout(dimTimer);
     dimTimer = setTimeout(function(){ rateBtn.classList.add('dim'); }, 2000);
   }
+  function showToast(){
+    toast.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ toast.classList.remove('show'); }, 1800);
+  }
   if (!/^[A-Za-z0-9_-]{6,}$/.test(videoId)) {
     wrap.innerHTML = '<div id="msg">영상 ID가 없어요.</div>';
     return;
   }
+  // SponsorBlock: 협찬/자기홍보 구간 데이터
+  try {
+    fetch('https://sponsor.ajay.app/api/skipSegments?videoID=' + encodeURIComponent(videoId) +
+          '&categories=' + encodeURIComponent('["sponsor","selfpromo"]'))
+      .then(function(r){ return r.ok ? r.json() : []; })
+      .then(function(list){
+        if (Array.isArray(list)) {
+          segments = list.map(function(s){ return s.segment; })
+                         .filter(function(s){ return s && s.length === 2; });
+        }
+      })
+      .catch(function(){});
+  } catch(e){}
   var tag = document.createElement('script');
   tag.src = 'https://www.youtube.com/iframe_api';
   document.head.appendChild(tag);
-  var player = null, timer = null;
+  var player = null, timer = null, skipTimer = null;
   function post(state){
     if (!player || !player.getCurrentTime) return;
     try {
@@ -66,6 +89,20 @@
       }
     } catch(e){}
   }
+  function checkSkip(){
+    if (!player || !player.getCurrentTime || !segments.length) return;
+    try {
+      var t = player.getCurrentTime();
+      for (var i = 0; i < segments.length; i++) {
+        var s = segments[i];
+        if (t >= s[0] && t < s[1] - 0.3) {
+          player.seekTo(s[1], true);
+          showToast();
+          break;
+        }
+      }
+    } catch(e){}
+  }
   window.onYouTubeIframeAPIReady = function(){
     player = new YT.Player('player', {
       videoId: videoId,
@@ -81,8 +118,13 @@
         onReady: function(){ fixRate(); showBtn(); post('ready'); },
         onPlaybackRateChange: function(){ fixRate(); },
         onStateChange: function(e){
-          if (e.data === YT.PlayerState.PLAYING) { fixRate(); dimBtnSoon(); }
-          else { showBtn(); }
+          if (e.data === YT.PlayerState.PLAYING) {
+            fixRate(); dimBtnSoon();
+            if (!skipTimer) skipTimer = setInterval(checkSkip, 500);
+          } else {
+            showBtn();
+            if (skipTimer) { clearInterval(skipTimer); skipTimer = null; }
+          }
           post(e.data);
           if (e.data === YT.PlayerState.PLAYING) {
             if (!timer) timer = setInterval(function(){ post('playing'); }, 5000);
