@@ -86,6 +86,20 @@
       window.parent.postMessage({ type: 'yt-player-toggle-landscape', videoId: videoId }, '*');
     } catch(e){}
   });
+  window.addEventListener('message', function(e){
+    var d = e.data || {};
+    if (d.type !== 'yt-player-command' || !player) return;
+    try {
+      if (d.action === 'toggle') {
+        if (player.getPlayerState() === YT.PlayerState.PLAYING) player.pauseVideo();
+        else player.playVideo();
+      } else if (d.action === 'seek') {
+        var t = player.getCurrentTime() + (Number(d.seconds) || 0);
+        if (t < 0) t = 0;
+        player.seekTo(t, true);
+      }
+    } catch(err){}
+  });
   window.addEventListener('pagehide', function(){ post('pagehide'); });
 })();
 </script>
