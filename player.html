@@ -10,7 +10,8 @@
   #player{width:100%;height:100%}
   iframe{border:0;width:100%;height:100%}
   #msg{color:#ccc;font-family:-apple-system,sans-serif;padding:24px;text-align:center}
-  #fsBtn{position:absolute;right:10px;bottom:10px;z-index:10;width:42px;height:42px;border:0;border-radius:8px;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer}
+  #fsBtn{position:absolute;right:10px;bottom:10px;z-index:10;width:42px;height:42px;border:0;border-radius:8px;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer;opacity:1;transition:opacity .35s ease}
+  #fsBtn.hidden{opacity:0;pointer-events:none}
   #fsBtn svg{width:22px;height:22px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 </style>
 </head>
@@ -28,6 +29,16 @@
   var start = parseInt(params.get('t') || '0', 10) || 0;
   var RATE = 1.5;
   var wrap = document.getElementById('wrap');
+  var fsBtn = document.getElementById('fsBtn');
+  var hideTimer = null;
+  function showBtn(){
+    fsBtn.classList.remove('hidden');
+    if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+  }
+  function hideBtnSoon(){
+    if (hideTimer) clearTimeout(hideTimer);
+    hideTimer = setTimeout(function(){ fsBtn.classList.add('hidden'); }, 2000);
+  }
   if (!/^[A-Za-z0-9_-]{6,}$/.test(videoId)) {
     wrap.innerHTML = '<div id="msg">영상 ID가 없어요.</div>';
     return;
@@ -67,10 +78,11 @@
         origin: location.origin
       },
       events: {
-        onReady: function(){ fixRate(); post('ready'); },
+        onReady: function(){ fixRate(); showBtn(); post('ready'); },
         onPlaybackRateChange: function(){ fixRate(); },
         onStateChange: function(e){
-          if (e.data === YT.PlayerState.PLAYING) fixRate();
+          if (e.data === YT.PlayerState.PLAYING) { fixRate(); hideBtnSoon(); }
+          else { showBtn(); }
           post(e.data);
           if (e.data === YT.PlayerState.PLAYING) {
             if (!timer) timer = setInterval(function(){ post('playing'); }, 5000);
@@ -81,7 +93,9 @@
       }
     });
   };
-  document.getElementById('fsBtn').addEventListener('click', function(){
+  fsBtn.addEventListener('click', function(){
+    showBtn();
+    hideBtnSoon();
     try {
       window.parent.postMessage({ type: 'yt-player-toggle-landscape', videoId: videoId }, '*');
     } catch(e){}
