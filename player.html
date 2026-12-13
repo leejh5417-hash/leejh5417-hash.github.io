@@ -19,6 +19,7 @@
   var params = new URLSearchParams(location.search);
   var videoId = params.get('v') || '';
   var start = parseInt(params.get('t') || '0', 10) || 0;
+  var RATE = 1.5;
   if (!/^[A-Za-z0-9_-]{6,}$/.test(videoId)) {
     document.getElementById('wrap').innerHTML = '<div id="msg">영상 ID가 없어요.</div>';
     return;
@@ -39,6 +40,13 @@
       }, '*');
     } catch(e){}
   }
+  function fixRate(){
+    try {
+      if (player && player.getPlaybackRate && player.getPlaybackRate() !== RATE) {
+        player.setPlaybackRate(RATE);
+      }
+    } catch(e){}
+  }
   window.onYouTubeIframeAPIReady = function(){
     player = new YT.Player('player', {
       videoId: videoId,
@@ -50,8 +58,10 @@
         origin: location.origin
       },
       events: {
-        onReady: function(){ post('ready'); },
+        onReady: function(){ fixRate(); post('ready'); },
+        onPlaybackRateChange: function(){ fixRate(); },
         onStateChange: function(e){
+          if (e.data === YT.PlayerState.PLAYING) fixRate();
           post(e.data);
           if (e.data === YT.PlayerState.PLAYING) {
             if (!timer) timer = setInterval(function(){ post('playing'); }, 5000);
@@ -62,6 +72,19 @@
       }
     });
   };
+  document.addEventListener('fullscreenchange', function(){
+    try {
+      if (document.fullscreenElement) {
+        if (screen.orientation && screen.orientation.lock) {
+          screen.orientation.lock('landscape').catch(function(){});
+        }
+      } else {
+        if (screen.orientation && screen.orientation.unlock) {
+          screen.orientation.unlock();
+        }
+      }
+    } catch(e){}
+  });
   window.addEventListener('pagehide', function(){ post('pagehide'); });
 })();
 </script>
