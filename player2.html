@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Player</title>
+<link rel="preconnect" href="https://www.youtube.com">
+<link rel="preconnect" href="https://i.ytimg.com">
+<link rel="preconnect" href="https://s.ytimg.com">
+<style>
+  html,body{margin:0;padding:0;background:#000;height:100%;overflow:hidden;font-family:-apple-system,sans-serif}
+  #stage{position:fixed;left:50%;top:50%;width:100vw;height:100vh;transform:translate(-50%,-50%);background:#000;transition:transform .35s ease}
+  #stage.rotated{width:100vh;height:100vw;transform:translate(-50%,-50%) rotate(90deg)}
+  #player{position:absolute;inset:0}
+  #player iframe{border:0;width:100%;height:100%}
+  #tap{position:absolute;inset:0;z-index:5}
+  #bigPlay{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:6;width:68px;height:68px;border:0;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;font-size:26px;cursor:pointer;display:none}
+  #bigPlay.show{display:block}
+  #controls{position:absolute;left:0;right:0;bottom:0;z-index:7;padding:26px 12px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.75));color:#fff;opacity:1;transition:opacity .3s ease}
+  #controls.hidden{opacity:0;pointer-events:none}
+  #seek{width:100%;margin:0 0 6px;accent-color:#ff0033;height:22px}
+  #row{display:flex;align-items:center;gap:10px}
+  .btn{border:0;border-radius:999px;background:rgba(255,255,255,.16);color:#fff;font-size:13px;font-weight:600;padding:7px 12px;cursor:pointer;min-width:42px}
+  #time{font-size:12px;color:#eee;flex:1;white-space:nowrap}
+  #toast{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);z-index:8;border-radius:999px;background:rgba(0,0,0,.65);color:#fff;font-size:13px;font-weight:600;padding:6px 14px;opacity:0;transition:opacity .3s ease;pointer-events:none;white-space:nowrap}
+  #toast.show{opacity:1}
+  #msg{color:#ccc;padding:24px;text-align:center}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="player"></div>
+  <div id="tap"></div>
+  <button id="bigPlay" aria-label="재생">▶</button>
+  <div id="controls">
+    <input id="seek" type="range" min="0" max="1000" value="0" aria-label="탐색">
+    <div id="row">
+      <button class="btn" id="playBtn" aria-label="재생/일시정지">▶</button>
+      <span id="time">0:00 / 0:00</span>
+      <button class="btn" id="rateBtn" aria-label="재생 속도 전환">1.5x</button>
+      <button class="btn" id="rotateBtn" aria-label="가로 회전">⤢ 가로</button>
+    </div>
+  </div>
+  <div id="toast">광고 구간 건너뜀</div>
+</div>
+<script>
+(function(){
+  var params = new URLSearchParams(location.search);
+  var videoId = params.get('v') || '';
+  var start = parseInt(params.get('t') || '0', 10) || 0;
+  var rate = 1.5, rotated = false, playing = false, seeking = false;
+  var stage = document.getElementById('stage');
+  var tap = document.getElementById('tap');
+  var bigPlay = document.getElementById('bigPlay');
+  var controls = document.getElementById('controls');
+  var playBtn = document.getElementById('playBtn');
+  var seek = document.getElementById('seek');
+  var timeEl = document.getElementById('time');
+  var rateBtn = document.getElementById('rateBtn');
+  var rotateBtn = document.getElementById('rotateBtn');
+  var toast = document.getElementById('toast');
+  var hideTimer = null, toastTimer = null, segments = [];
+  if (!/^[A-Za-z0-9_-]{6,}$/.test(videoId)) {
+    stage.innerHTML = '<div id="msg">영상 ID가 없어요.</div>';
+    return;
+  }
+  function fmt(s){
+    s = Math.max(0, Math.floor(s || 0));
+    var h = Math.floor(s/3600), m = Math.floor((s%3600)/60), sec = s%60;
+    return (h ? h + ':' + String(m).padStart(2,'0') : m) + ':' + String(sec).padStart(2,'0');
+  }
+  function showControls(){
+    controls.classList.remove('hidden');
+    if (hideTimer) clearTimeout(hideTimer);
+    if (playing) hideTimer = setTimeout(function(){ controls.classList.add('hidden'); }, 3000);
+  }
+  function showToast(){
+    toast.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ toast.classList.remove('show'); }, 1800);
+  }
+  try {
+    fetch('https://sponsor.ajay.app/api/skipSegments?videoID=' + encodeURIComponent(videoId) +
+          '&categories=' + encodeURIComponent('["sponsor","selfpromo"]'))
+      .then(function(r){ return r.ok ? r.json() : []; })
+      .then(function(list){
+        if (Array.isArray(list)) segments = list.map(function(s){ return s.segment; })
+          .filter(function(s){ return s && s.length === 2; });
+      }).catch(function(){});
+  } catch(e){}
+  var tag = document.createElement('script');
+  tag.src = 'https://www.youtube.com/iframe_api';
+  document.head.appendChild(tag);
+  var player = null, timer = null, skipTimer = null, uiTimer = null;
+  function post(state){
+    if (!player || !player.getCurrentTime) return;
+    try { window.parent.postMessage({type:'yt-player-progress', videoId:videoId,
+      currentTime:player.getCurrentTime(), duration:player.getDuration(), state:state}, '*'); } catch(e){}
+  }
+  function fixRate(){
+    try { if (player && player.getPlaybackRate && player.getPlaybackRate() !== rate) player.setPlaybackRate(rate); } catch(e){}
+  }
+  function checkSkip(){
+    if (!player || !player.getCurrentTime || !segments.length) return;
+    try {
+      var t = player.getCurrentTime();
+      for (var i=0;i<segments.length;i++){
+        var s = segments[i];
+        if (t >= s[0] && t < s[1] - 0.3) { player.seekTo(s[1], true); showToast(); break; }
+      }
+    } catch(e){}
+  }
+  function updateUI(){
+    if (!player || !player.getCurrentTime) return;
+    try {
+      var cur = player.getCurrentTime(), dur = player.getDuration() || 0;
+      if (!seeking && dur > 0) seek.value = Math.round(cur / dur * 1000);
+      timeEl.textContent = fmt(cur) + ' / ' + fmt(dur);
+    } catch(e){}
+  }
+  window.onYouTubeIframeAPIReady = function(){
+    player = new YT.Player('player', {
+      videoId: videoId,
+      playerVars: { playsinline:1, rel:0, modestbranding:1, fs:0, controls:0, start:start, origin:location.origin },
+      events: {
+        onReady: function(){ fixRate(); bigPlay.classList.add('show'); showControls(); updateUI(); post('ready'); },
+        onPlaybackRateChange: function(){ fixRate(); },
+        onStateChange: function(e){
+          playing = (e.data === YT.PlayerState.PLAYING);
+          playBtn.textContent = playing ? '❚❚' : '▶';
+          bigPlay.classList.toggle('show', !playing && e.data !== YT.PlayerState.BUFFERING);
+          if (playing) {
+            fixRate(); showControls();
+            if (!skipTimer) skipTimer = setInterval(checkSkip, 500);
+            if (!timer) timer = setInterval(function(){ post('playing'); }, 5000);
+            if (!uiTimer) uiTimer = setInterval(updateUI, 500);
+          } else {
+            showControls();
+            if (skipTimer) { clearInterval(skipTimer); skipTimer = null; }
+            if (timer) { clearInterval(timer); timer = null; }
+            updateUI();
+          }
+          post(e.data);
+        }
+      }
+    });
+  };
+  function togglePlay(){
+    if (!player) return;
+    if (playing) player.pauseVideo(); else player.playVideo();
+    showControls();
+  }
+  playBtn.addEventListener('click', togglePlay);
+  bigPlay.addEventListener('click', togglePlay);
+  var lastTap = 0, lastX = 0;
+  tap.addEventListener('click', function(e){
+    var now = Date.now(), x = e.clientX, w = stage.clientWidth;
+    if (now - lastTap < 350) {
+      if (player && player.getCurrentTime) {
+        var t = player.getCurrentTime();
+        player.seekTo(Math.max(0, t + (x < w/2 ? -10 : 10)), true);
+      }
+      lastTap = 0;
+    } else {
+      lastTap = now; lastX = x;
+      setTimeout(function(){
+        if (lastTap === now) {
+          if (controls.classList.contains('hidden')) showControls();
+          else if (playing) controls.classList.add('hidden');
+          else togglePlay();
+        }
+      }, 360);
+    }
+  });
+  seek.addEventListener('input', function(){
+    seeking = true;
+    if (player && player.getDuration) {
+      var dur = player.getDuration() || 0;
+      timeEl.textContent = fmt(seek.value/1000*dur) + ' / ' + fmt(dur);
+    }
+    showControls();
+  });
+  seek.addEventListener('change', function(){
+    if (player && player.getDuration) player.seekTo(seek.value/1000*(player.getDuration()||0), true);
+    seeking = false; showControls();
+  });
+  rateBtn.addEventListener('click', function(){
+    rate = (rate === 1.5) ? 1 : 1.5;
+    rateBtn.textContent = (rate === 1.5) ? '1.5x' : '1x';
+    fixRate(); showControls();
+  });
+  rotateBtn.addEventListener('click', function(){
+    rotated = !rotated;
+    stage.classList.toggle('rotated', rotated);
+    rotateBtn.textContent = rotated ? '⤡ 세로' : '⤢ 가로';
+    try { window.parent.postMessage({type:'yt-player-rotate', videoId:videoId, rotated:rotated}, '*'); } catch(e){}
+    showControls();
+  });
+  window.addEventListener('pagehide', function(){ post('pagehide'); });
+})();
+</script>
+</body>
+</html>
