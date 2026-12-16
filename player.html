@@ -82,6 +82,10 @@
       }, '*');
     } catch(e){}
   }
+  function captionsOff(){
+    try { if (player && player.unloadModule) player.unloadModule('captions'); } catch(e){}
+    try { if (player && player.setOption) player.setOption('captions', 'track', {}); } catch(e){}
+  }
   function fixRate(){
     try {
       if (player && player.getPlaybackRate && player.getPlaybackRate() !== rate) {
@@ -111,15 +115,16 @@
         rel: 0,
         modestbranding: 1,
         fs: 1,
+        cc_load_policy: 0,
         start: start,
         origin: location.origin
       },
       events: {
-        onReady: function(){ fixRate(); showBtn(); post('ready'); },
+        onReady: function(){ captionsOff(); fixRate(); showBtn(); post('ready'); },
         onPlaybackRateChange: function(){ fixRate(); },
         onStateChange: function(e){
           if (e.data === YT.PlayerState.PLAYING) {
-            fixRate(); dimBtnSoon();
+            captionsOff(); fixRate(); dimBtnSoon();
             if (!skipTimer) skipTimer = setInterval(checkSkip, 500);
           } else {
             showBtn();
